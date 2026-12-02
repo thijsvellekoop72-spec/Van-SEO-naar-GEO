@@ -139,6 +139,18 @@ function statusTeken(s) {
 function bewijsTekst(b) {
   return { sterk: "sterk bewijs", vuistregel: "vuistregel", zwak: "zwak bewijs" }[b] || b;
 }
+function controleNoot(c) {
+  if (!c || !c.gedaan) return "";
+  const weg = c.weggelaten || [];
+  const delen = [];
+  if (weg.length) delen.push(`${weg.length} advies${weg.length === 1 ? "" : "en"} weggelaten, omdat het al op de pagina staat`);
+  if (c.aangepast) delen.push(`${c.aangepast} advies${c.aangepast === 1 ? "" : "en"} aangepast, omdat er al iets over op de pagina staat`);
+  const lijst = weg.length ? `<ul>${weg.map((w) => `<li><b>${esc(w.titel)}</b>: op de pagina staat al "${esc(w.citaat)}"</li>`).join("")}</ul>` : "";
+  return `<div class="controle-noot"><p><b>Gecontroleerd:</b> een tweede AI-ronde heeft alle adviezen vergeleken met de hele pagina${
+    delen.length ? ". " + delen.join("; ") + "." : ". Alle adviezen gaan over iets wat nog ontbreekt."}
+    Elk citaat is door de tool zelf nagekeken op de pagina.</p>${lijst}</div>`;
+}
+
 function uitlegKnop(soort, id) {
   return `<div class="uitleg"><button type="button" class="uitleg-knop" data-soort="${esc(soort)}" data-id="${esc(id)}">Leg beter uit</button><div class="uitleg-vak" hidden></div></div>`;
 }
@@ -197,7 +209,8 @@ function toonUitslag(r) {
         ${uitlegKnop(a.soort === "basis" ? "basis" : "check", r.poorten.find((p) => p.naam === a.titel)?.id || r.checks.find((c) => c.naam === a.titel)?.id || "")}</div></details></li>`),
     ...(r.ai_advies || []).map((a, i) => `<li class="advies"><details ${hoofd.length === 0 && i === 0 ? "open" : ""}><summary>
         <span class="adv-labels"><span class="advies-label lbl-ai">GEO-inhoud, prioriteit ${esc((a.prioriteit || "").toLowerCase())}</span>
-        ${a.inspanning ? `<span class="advies-label lbl-tip">Inspanning: ${esc(a.inspanning.toLowerCase())}</span>` : ""}</span>
+        ${a.inspanning ? `<span class="advies-label lbl-tip">Inspanning: ${esc(a.inspanning.toLowerCase())}</span>` : ""}
+        ${a.al_deels ? `<span class="advies-label lbl-tip">Bouwt voort op wat er al staat</span>` : ""}</span>
         <h3>${esc(a.titel)}</h3>${a.nu ? `<span class="adv-kort">${esc(a.nu)}</span>` : ""}</summary>
         <div class="adv-body">
         <p><b>Waarom dit helpt:</b> ${esc(a.waarom)}</p>
@@ -257,6 +270,7 @@ function toonUitslag(r) {
         <button type="button" class="klap-knop">Alles uitklappen</button></div>
       ${r.ai_samenvatting ? `<div class="samenvatting"><p>${esc(r.ai_samenvatting)}</p><p class="ai-noot">Samenvatting geschreven door AI.</p></div>` : ""}
       ${adviesItems.length ? `<ol class="adviezen">${adviesItems.join("")}</ol>` : `<p class="hulp">Geen verbeterpunten gevonden. Bekijk de tips hieronder.</p>`}
+      ${controleNoot(r.inhoud?.advies_controle)}
     </section>
 
     <section class="sectie twee">
