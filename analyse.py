@@ -29,6 +29,25 @@ BROWSER_UA = (
 )
 EIGEN_ROBOTNAAM = "GEO-analysetool"
 
+# Hoeveel tekst de AI maximaal te zien krijgt (tekens). Ruim genoeg voor vrijwel elke pagina;
+# Gemini kan veel meer aan, maar zo blijft het binnen de gratis limieten.
+MAX_TEKST = 60000
+MAX_RAND = 12000
+
+# Tweede poging als een beveiliging (bijv. Cloudflare) de eerste poging tegenhoudt:
+# precies zoals een gewone Chrome-browser zich meldt, met de gebruikelijke extra kopregels.
+GEWONE_BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
+}
+
 # De user-agent van de zoekrobot van ChatGPT. Hiermee testen we met één verzoek
 # of de website AI-robots echt doorlaat (check "Robots niet geblokkeerd").
 AI_TEST_UA = (
@@ -195,6 +214,18 @@ def analyseer(url: str) -> dict:
 
     html = r.text
     geblokkeerd = _is_blokkadepagina(r.status_code, html)
+    tweede_poging = False
+    if geblokkeerd:
+        # Tweede poging als gewone browser. Lukt dat, dan gaan we verder met de echte pagina.
+        try:
+            r2 = requests.get(url, headers=GEWONE_BROWSER_HEADERS, timeout=TIMEOUT, allow_redirects=True)
+            if "charset" not in r2.headers.get("Content-Type", "").lower():
+                m2 = re.search(rb'<meta[^>]+charset=["\']?([\w-]+)', r2.content[:3000], re.I)
+                r2.encoding = m2.group(1).decode() if m2 else (r2.apparent_encoding or "utf-8")
+            if not _is_blokkadepagina(r2.status_code, r2.text):
+                r, html, geblokkeerd, tweede_poging = r2, r2.text, False, True
+        except requests.RequestException:
+            pass
     soup = BeautifulSoup(html, "html.parser")
 
     # ---------------- Gegevens uit de pagina ----------------
@@ -420,6 +451,9 @@ def analyseer(url: str) -> dict:
     ]
 
     waarschuwingen = []
+    if tweede_poging:
+        waarschuwingen.append("De website hield de tool eerst tegen met een beveiligingspagina. Bij de tweede poging, "
+                              "als gewone browser, kwam de tool wel binnen. De analyse gaat over de echte pagina.")
     if titel and not 30 <= len(titel) <= 65:
         waarschuwingen.append(f"De titel is {len(titel)} tekens. Google kort lange titels in; erg korte titels zeggen weinig. Dit kost geen punten.")
     if meta and not 70 <= len(meta) <= 160:
@@ -427,8 +461,8 @@ def analyseer(url: str) -> dict:
 
     koppen_tekst = "\n".join(f"{'  ' * (n - 1)}H{n}: {t}" for n, t in koppen[:60])
     tekst_voor_ai = (f"URL: {eind_url}\nTitel: {titel}\nOmschrijving: {meta}\n\nKOPPEN:\n{koppen_tekst}\n\n"
-                     f"TEKST VAN DE PAGINA:\n{pagina_tekst[:24000]}\n\n"
-                     f"MENU, KOPTEKST EN VOETTEKST (staan meestal op elke pagina van de website):\n{rand_tekst[:6000]}")
+                     f"TEKST VAN DE PAGINA:\n{pagina_tekst[:MAX_TEKST]}\n\n"
+                     f"MENU, KOPTEKST EN VOETTEKST (staan meestal op elke pagina van de website):\n{rand_tekst[:MAX_RAND]}")
 
     return {
         "url": eind_url,

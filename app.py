@@ -117,6 +117,14 @@ def voer_uit(baan_id, url):
     try:
         zet("ophalen", "bezig")
         a = analyse.analyseer(url)
+        if a["geblokkeerd"]:
+            # Een beveiligingspagina (bijv. Cloudflare) is niet de echte pagina: scores daarvan zouden nep zijn.
+            raise analyse.AnalyseFout(
+                "Deze website laat de tool niet binnen. In plaats van de echte pagina kwam er een "
+                "beveiligingspagina (bijvoorbeeld van Cloudflare). Dat zegt niets over Google of AI-zoekmachines: "
+                "die worden meestal wel doorgelaten. De beveiliging blokkeert vooral bezoeken vanaf servers, "
+                "zoals de server waar deze online versie op draait. Daarom is er geen score berekend. "
+                "Tip: analyseer deze website met de versie op je eigen laptop; die wordt meestal wel doorgelaten.")
         zet("ophalen", "klaar")
 
         ai_mag = bool(sleutel) and not a["geblokkeerd"] and a["woorden"] >= 30
@@ -144,8 +152,11 @@ def voer_uit(baan_id, url):
                 zet("advies", "overgeslagen", "AI-beoordeling mislukt")
                 return None, ("", []), str(e)
             try:
-                zet("advies", "bezig")
-                adv = ai.schrijf_advies(a["_tekst_voor_ai"], ih, sleutel, inst["model"])
+                zet("advies", "bezig", "Advies schrijven en controleren tegen de pagina")
+                samenv, adviezen, controle = ai.schrijf_advies(a["_tekst_voor_ai"], ih, sleutel, inst["model"],
+                                                               a["_tekst_genormaliseerd"])
+                adv = (samenv, adviezen)
+                ih["advies_controle"] = controle
                 zet("advies", "klaar")
             except ai.AIFout as e:
                 zet("advies", "fout", str(e))

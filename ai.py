@@ -24,7 +24,7 @@ from methode import CRITERIA, ONZEKER_VANAF
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 STANDAARD_MODEL = "gemini-flash-lite-latest"
 RESERVE_MODELLEN = ["gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
-PROMPT_VERSIE = "2.2"
+PROMPT_VERSIE = "2.3"
 
 
 class AIFout(Exception):
@@ -221,8 +221,9 @@ def beoordeel(tekst_voor_ai: str, pagina_norm: str, sleutel: str, model: str, ro
 # Laag 3: advies over de inhoud
 # --------------------------------------------------------------------------
 
-def schrijf_advies(tekst_voor_ai: str, inhoud: dict, sleutel: str, model: str):
-    """Geeft (samenvatting, adviezen) terug."""
+def schrijf_advies(tekst_voor_ai: str, inhoud: dict, sleutel: str, model: str, pagina_norm: str = ""):
+    """Geeft (samenvatting, adviezen, controle) terug. De adviezen zijn daarna door een tweede AI-ronde
+    gecontroleerd tegen de pagina (zie controleer_adviezen)."""
     criteria = "\n".join(
         f"- {c['naam']} ({c['id']}): cijfer {c['cijfer'] if c['cijfer'] is not None else 'onbekend'}. {c['uitleg']}"
         for c in inhoud["criteria"])
@@ -241,12 +242,16 @@ Per advies:
 - criterium: het id van het criterium waar het bij hoort
 - prioriteit: Hoog, Middel of Laag
 - inspanning: Klein (minder dan een uur), Middel (een dagdeel) of Groot (meer dan een dag)
-- nu: wat er NU op de pagina staat of ontbreekt (feitelijk, één of twee zinnen)
+- nu: wat er NU op de pagina staat of ontbreekt (feitelijk, één of twee zinnen). Staat er al iets over op de pagina,
+  noem dat dan letterlijk.
 - waarom: waarom dit helpt om door AI als bron gebruikt te worden (twee of drie zinnen)
 - stappen: 2 tot 4 korte stappen om het uit te voeren
 - voorbeeld: een concreet voorbeeld dat past bij deze pagina (voorbeeldtekst, voorbeeldkop of voorbeeldvraag met antwoord)
 
 Regels:
+- Lees de HELE pagina tot het einde voordat je een advies geeft. Adviseer nooit iets toe te voegen wat al op de pagina staat
+  (ook niet als het onderaan staat). Staat het er al, maar kan het beter (bijvoorbeeld een bron wordt genoemd maar niet gelinkt),
+  adviseer dan die verbetering en zeg wat er al staat.
 - Schrijf in eenvoudig Nederlands, voor een marketeer zonder technische kennis. Spreek de lezer aan met "u".
 - Het menu en de voettekst horen ook bij de pagina. Adviseer niets toe te voegen wat daar al staat.
 - Staat informatie alleen op een andere pagina (er is een link in het menu, bijvoorbeeld "Openingstijden"), zeg dat dan.
@@ -262,7 +267,7 @@ Antwoord UITSLUITEND met JSON:
 
 PAGINA:
 \"\"\"
-{tekst_voor_ai[:16000]}
+{tekst_voor_ai}
 \"\"\"
 """
     t, _, _ = vraag_gemini(prompt, sleutel, model, json_antwoord=True)
@@ -281,7 +286,80 @@ PAGINA:
             "stappen": [str(s).strip() for s in stappen if str(s).strip()][:4],
             "voorbeeld": str(a.get("voorbeeld", "")).strip(),
         })
-    return str(data.get("samenvatting", "")).strip(), adviezen
+    samenvatting = str(data.get("samenvatting", "")).strip()
+    controle = {"gedaan": False, "weggelaten": [], "aangepast": 0}
+    if adviezen and pagina_norm:
+        try:
+            adviezen, controle = controleer_adviezen(tekst_voor_ai, pagina_norm, adviezen, sleutel, model)
+        except AIFout:
+            pass  # controle mislukt: originele adviezen blijven staan (controle["gedaan"] blijft False)
+    return samenvatting, adviezen, controle
+
+
+def controleer_adviezen(tekst_voor_ai: str, pagina_norm: str, adviezen: list, sleutel: str, model: str):
+    """Tweede AI-ronde: staat wat een advies wil toevoegen eigenlijk al op de pagina?
+    De AI moet dat bewijzen met een letterlijk citaat; de tool controleert dat citaat zelf.
+    - 'aanwezig' + geldig citaat  -> advies vervalt
+    - 'deels'    + geldig citaat  -> advies blijft, maar 'nu' en de stappen gaan uit van wat er al staat
+    - anders (of citaat klopt niet) -> advies blijft ongewijzigd"""
+    lijst = "\n".join(f"{i + 1}. {a['titel']}\n   Wat het advies zegt dat er nu is: {a['nu']}\n   Voorbeeld: {a['voorbeeld']}"
+                      for i, a in enumerate(adviezen))
+    prompt = f"""Je controleert adviezen voor een webpagina. Een andere AI heeft ze geschreven en kan dingen over het hoofd zien.
+Zoek voor ELK advies in de HELE pagina (ook helemaal onderaan, en in menu en voettekst) of de informatie of het onderdeel
+dat het advies wil toevoegen er al staat.
+
+Oordeel per advies:
+- "ontbreekt": het staat echt niet op de pagina. Het advies klopt.
+- "deels": er staat al iets, maar het kan duidelijk beter (bijvoorbeeld: een bron wordt genoemd maar zonder link of datum,
+  of een antwoord staat er maar is vaag).
+- "aanwezig": het staat er al goed genoeg op. Het advies is overbodig.
+
+Bij "deels" en "aanwezig" MOET je een letterlijk citaat van maximaal 30 woorden uit de pagina geven als bewijs,
+precies zoals het er staat. Verzin nooit tekst. Bij "deels" schrijf je ook:
+- nu: één of twee zinnen over wat er al staat (noem het concreet)
+- stappen: 2 tot 4 korte stappen die voortbouwen op wat er al staat
+Schrijf in eenvoudig Nederlands en spreek de lezer aan met "u".
+
+ADVIEZEN:
+{lijst}
+
+Antwoord UITSLUITEND met JSON:
+{{"controles": [{{"nr": 1, "oordeel": "ontbreekt", "citaat": "", "nu": "", "stappen": []}}]}}
+
+PAGINA:
+\"\"\"
+{tekst_voor_ai}
+\"\"\"
+"""
+    t, _, _ = vraag_gemini(prompt, sleutel, model, json_antwoord=True)
+    data = _lees_json(t)
+    per_nr = {}
+    for c in data.get("controles", []):
+        try:
+            per_nr[int(c.get("nr"))] = c
+        except (TypeError, ValueError):
+            continue
+    nieuw, weggelaten, aangepast = [], [], 0
+    for i, a in enumerate(adviezen, start=1):
+        c = per_nr.get(i) or {}
+        oordeel = str(c.get("oordeel", "")).lower()
+        citaat = str(c.get("citaat", "")).strip()
+        bewezen = bool(citaat) and _citaat_klopt(citaat, pagina_norm)
+        if oordeel == "aanwezig" and bewezen:
+            weggelaten.append({"titel": a["titel"], "citaat": citaat})
+            continue
+        if oordeel == "deels" and bewezen:
+            a = dict(a)
+            nu = str(c.get("nu", "")).strip()
+            a["nu"] = (nu + " " if nu else "") + f'Op de pagina staat al: "{citaat}"'
+            stappen = c.get("stappen") if isinstance(c.get("stappen"), list) else []
+            stappen = [str(s).strip() for s in stappen if str(s).strip()][:4]
+            if stappen:
+                a["stappen"] = stappen
+            a["al_deels"] = True
+            aangepast += 1
+        nieuw.append(a)
+    return nieuw, {"gedaan": True, "weggelaten": weggelaten, "aangepast": aangepast}
 
 
 # --------------------------------------------------------------------------
@@ -316,7 +394,7 @@ Antwoord UITSLUITEND met JSON:
 
 PAGINA:
 \"\"\"
-{tekst_voor_ai[:14000]}
+{tekst_voor_ai}
 \"\"\"
 """
     t, _, _ = vraag_gemini(prompt, sleutel, model, json_antwoord=True)
