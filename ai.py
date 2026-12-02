@@ -24,7 +24,15 @@ from methode import CRITERIA, ONZEKER_VANAF
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 STANDAARD_MODEL = "gemini-flash-lite-latest"
 RESERVE_MODELLEN = ["gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
-PROMPT_VERSIE = "2.3"
+PROMPT_VERSIE = "2.4"
+
+# De tool ziet alleen de TEKST van de pagina (in de volgorde van de code), niet de opmaak.
+# Iets wat in de tekst laag staat, kan op het scherm bovenaan staan (bijvoorbeeld een blok in de zijkolom).
+# Daarom mag de AI geen adviezen geven over de plek van informatie op de pagina.
+REGEL_GEEN_PLEK = """- Je ziet alleen de tekst van de pagina, NIET de opmaak. De volgorde van de tekst is niet de volgorde op het scherm:
+  iets wat laag in de tekst staat (bijvoorbeeld een blok in de zijkolom of bovenaan in een banner) kan op het scherm
+  helemaal bovenaan staan. Geef daarom NOOIT advies over de plek van informatie (hoger zetten, naar de introductie
+  verplaatsen, bovenaan zetten). Staat de informatie ergens op de pagina, dan staat ze op de pagina."""
 
 
 class AIFout(Exception):
@@ -252,6 +260,7 @@ Regels:
 - Lees de HELE pagina tot het einde voordat je een advies geeft. Adviseer nooit iets toe te voegen wat al op de pagina staat
   (ook niet als het onderaan staat). Staat het er al, maar kan het beter (bijvoorbeeld een bron wordt genoemd maar niet gelinkt),
   adviseer dan die verbetering en zeg wat er al staat.
+{REGEL_GEEN_PLEK}
 - Schrijf in eenvoudig Nederlands, voor een marketeer zonder technische kennis. Spreek de lezer aan met "u".
 - Het menu en de voettekst horen ook bij de pagina. Adviseer niets toe te voegen wat daar al staat.
 - Staat informatie alleen op een andere pagina (er is een link in het menu, bijvoorbeeld "Openingstijden"), zeg dat dan.
@@ -310,9 +319,13 @@ dat het advies wil toevoegen er al staat.
 
 Oordeel per advies:
 - "ontbreekt": het staat echt niet op de pagina. Het advies klopt.
-- "deels": er staat al iets, maar het kan duidelijk beter (bijvoorbeeld: een bron wordt genoemd maar zonder link of datum,
-  of een antwoord staat er maar is vaag).
-- "aanwezig": het staat er al goed genoeg op. Het advies is overbodig.
+- "deels": er staat al iets, maar de INHOUD kan duidelijk beter (bijvoorbeeld: een bron wordt genoemd maar zonder link
+  of datum, of een antwoord staat er maar is vaag of onvolledig).
+- "aanwezig": het staat er al op. Het advies is overbodig.
+
+Belangrijk: je ziet alleen de tekst, niet de opmaak. De volgorde van de tekst is niet de volgorde op het scherm.
+Gaat een advies over het VERPLAATSEN van informatie die al op de pagina staat (hoger zetten, in de introductie zetten,
+bovenaan zetten), dan is het oordeel altijd "aanwezig".
 
 Bij "deels" en "aanwezig" MOET je een letterlijk citaat van maximaal 30 woorden uit de pagina geven als bewijs,
 precies zoals het er staat. Verzin nooit tekst. Bij "deels" schrijf je ook:
@@ -388,6 +401,9 @@ Regels:
 - Verzin GEEN feiten over de organisatie. Gebruik invulplekken tussen blokhaken, bijvoorbeeld [vul uw adres in].
 - Het menu en de voettekst horen ook bij de pagina.
 - Noem geen bronnen of onderzoeken die je niet zeker weet.
+- Controleer eerst in de pagina of het onderdeel klopt. Staat de informatie al op de pagina, zeg dat dan eerlijk
+  en leg uit wat er eventueel nog beter kan aan de inhoud.
+{REGEL_GEEN_PLEK}
 
 Antwoord UITSLUITEND met JSON:
 {{"onderdelen": [{{"kop": "<kop>", "tekst": "<1-4 zinnen of leeg>", "lijst": ["<stap of punt>", "..."]}}]}}
